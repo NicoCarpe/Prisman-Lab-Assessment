@@ -58,5 +58,4 @@ presentation/
 
 ## AI use
 
-Claude (Anthropic), through Claude Code, helped write and refactor the code, make the figures and the presentation,
-and draft the paper.
+AI tools were used to help create the figure, presentation, and report code. It was also used for a summarization of scipy and skimage documentation.
