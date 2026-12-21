@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CT-to-surface registration</title>
+<style>
+  :root {
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030;
+    --ct: #338ced; --mesh: #e76624; --neg: #338ced; --mid: #555555; --pos: #eb6263;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  body { display: grid; grid-template-rows: 52px 1fr 40px; }
+
+  nav { display: flex; align-items: center; gap: 6px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+  nav button { background: none; border: 0; color: var(--ink2); font: inherit; font-size: 14px;
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  nav button:hover { color: var(--ink); background: #ffffff10; }
+  nav button.on { color: var(--ink); background: #ffffff18; }
+
+  main { display: grid; grid-template-columns: minmax(360px, 32%) 1fr; min-height: 0; }
+  #text { padding: 40px 36px; overflow-y: auto; border-right: 1px solid var(--line); }
+  #title { margin: 6px 0 24px; font-size: 30px; line-height: 1.2; font-weight: 600; }
+  .beat { margin: 0 0 24px; font-size: 20px; transition: opacity 0.5s, transform 0.5s; }
+  .beat.past { opacity: 0.45; }
+  .beat.future { opacity: 0; transform: translateY(8px); }
+  .instant .beat, .instant .overlay, .instant .cell { transition: none !important; }
+  .ct { color: var(--ct); font-weight: 600; }
+  .mesh { color: var(--mesh); font-weight: 600; }
+  .eq { display: block; margin: 8px 0; padding: 8px 12px; background: var(--surface); border-radius: 6px;
+    font-family: "Cambria Math", Cambria, Georgia, serif; font-size: 20px; }
+  .note { color: var(--ink2); font-size: 15px; }
+  .mat { display: inline-grid; vertical-align: middle; gap: 1px 12px; margin: 0 4px; padding: 2px 8px;
+    border-left: 1.5px solid var(--ink2); border-right: 1.5px solid var(--ink2); border-radius: 6px;
+    font: 13px/1.35 ui-monospace, Consolas, monospace; text-align: right; }
+
+  #stage { position: relative; background: var(--surface); min-width: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .overlay { position: absolute; opacity: 0; transition: opacity 0.6s; pointer-events: none; }
+  .overlay.show { opacity: 1; }
+  #inset { top: 20px; right: 20px; margin: 0; width: 300px; }
+  #inset img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 4px; }
+  .cap { color: var(--ink2); font-size: 13px; margin-top: 6px; }
+  #hud { top: 20px; left: 20px; padding: 10px 14px; border-radius: 6px; background: rgba(11, 11, 11, 0.75);
+    font-size: 15px; }
+  #hud svg { display: block; margin-top: 8px; }
+  #gridbox { top: 20px; right: 20px; }
+  #grid { display: grid; grid-template-columns: repeat(12, 30px); gap: 3px; }
+  .cell { height: 20px; border-radius: 3px; background: #ffffff12; color: var(--ink2); text-align: center;
+    font: 10px/20px ui-monospace, Consolas, monospace; transition: opacity 0.4s, background 0.3s, color 0.3s; }
+  #gridbox.filter .cell.fail { opacity: 0.1; transition-delay: calc(var(--i) * 8ms); }
+  #gridbox.filter .cell.pass { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink2); }
+  .cell.cur { background: var(--ink) !important; color: var(--page) !important; }
+  #dleg { right: 20px; bottom: 16px; width: 260px; }
+  #dleg .bar { height: 10px; border-radius: 2px; background: linear-gradient(90deg, var(--neg), var(--mid), var(--pos)); }
+  #dleg .ticks { display: flex; justify-content: space-between; color: var(--ink2); font-size: 12px; margin-top: 4px; }
+  #legend { position: absolute; left: 20px; bottom: 16px; color: var(--ink2); font-size: 13px; }
+  #legend span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 6px 0 14px; }
+  #legend span:first-child { margin-left: 0; }
+
+  footer { display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+    border-top: 1px solid var(--line); color: var(--ink2); font-size: 13px; }
+  #bar { flex: 0 0 240px; height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  #bar div { height: 100%; background: var(--ink2); transition: width 0.4s; }
+  #missing { position: fixed; inset: 0; display: none; place-items: center; background: var(--page); font-size: 18px; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main>
+  <section id="text">
+    <h1 id="title"></h1>
+    <div id="beats"></div>
+  </section>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <figure id="inset" class="overlay"><img alt=""><div class="cap"></div></figure>
+    <div id="hud" class="overlay"></div>
+    <div id="gridbox" class="overlay"><div id="grid"></div>
+      <div class="cap">Sets of three CT fiducials</div></div>
+    <div id="dleg" class="overlay"><div class="bar"></div>
+      <div class="ticks"><span>−0.4 inside</span><span>0</span><span>+0.4 mm outside</span></div>
+      <div class="cap">Distance to the CT surface (8 mm average)</div></div>
+    <div id="legend"><span style="background:var(--ct)"></span>CT<span style="background:var(--mesh)"></span>surface scan (mesh)</div>
+  </div>
+</main>
+<footer>
+  <div></div>
+  <div id="bar"><div></div></div>
+  <div>← → next / back &nbsp;·&nbsp; drag to rotate &nbsp;·&nbsp; scroll to zoom &nbsp;·&nbsp; A auto-rotate &nbsp;·&nbsp; R reset view</div>
+</footer>
+<div id="missing">No data: run <code>&nbsp;bash present.sh&nbsp;</code> first.</div>
+
+<script src="data.js"></script>
+<script>
+const D = window.DATA;
+if (!D) { document.getElementById("missing").style.display = "grid"; throw new Error("run present.sh first"); }
+
+// ---- Data ----
+const flat = list => Float32Array.from(list.flat());
+const CT_RGB = [51, 140, 237], MESH_RGB = [231, 102, 36];
+const NEG = [51, 140, 237], MID = [85, 85, 85], POS = [235, 98, 99], VMAX = 0.4;  // diverging map, mm
+const ctSurf = flat(D.ct.surface), ctVox = flat(D.ct.voxels);
+const voxTarget = flat(D.ct.voxel_marker.map(i => D.ct.markers[i]));  // each voxel's blob centre
+const meshOrgan = flat(D.mesh.organ), meshSph = flat(D.mesh.spheres);
+const partner = D.clique.pair.map(a => D.ct.markers[a]);  // CT marker paired with each mesh marker
+const RESID = D.icp.resid.map(r => Float32Array.from(r));
+const HYP = D.clique.hyps, WIN = D.clique.winner, NIT = D.icp.poses.length - 1, NMK = D.mesh.markers.length;
+const passIdx = D.clique.pass.flatMap((p, i) => p ? [i] : []);
+const fmt = (x, n = 2) => x.toFixed(n);
+const matrix = (rows, n) => `<span class="mat" style="grid-template-columns: repeat(${rows[0].length}, auto)">` +
+  rows.flat().map(v => `<span>${Number.isInteger(v) ? v : fmt(v, n)}</span>`).join("") + "</span>";
+const rms = a => Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length);
+const TRE = D.tre.tre;
+
+function frame(...arrays) {  // centre and view radius that fit the points from any angle
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const a of arrays) for (let i = 0; i < a.length; i += 3)
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a[i + k]); hi[k] = Math.max(hi[k], a[i + k]); }
+  return { c: lo.map((v, k) => (v + hi[k]) / 2), r: 0.42 * Math.hypot(...hi.map((v, k) => v - lo[k])) };
+}
+const centroid = a => frame(a).c;
+const CAMS = {
+  ct: frame(ctSurf), mesh: frame(meshOrgan, meshSph), all: frame(ctSurf, meshOrgan, meshSph),
+  marker: { c: D.mesh.markers[0], r: 5 },
+};
+CAMS.wide = { c: CAMS.ct.c, r: 1.6 * CAMS.ct.r };
+
+// mesh poses: a rotation (quaternion) about the mesh centroid and where that centroid lands
+const POSE = { raw: { q: [1, 0, 0, 0], c: D.mesh.centre }, centred: D.svd.centred, markers: D.svd.markers,
+               final: D.tre.final };
+HYP.forEach((h, k) => POSE["hyp" + k] = h.pose);
+D.icp.poses.forEach((p, k) => POSE["icp" + k] = p);
+
+// ---- Story: each step is a list of beats; a beat sets the scene and adds one paragraph ----
+const STEPS = [
+  { title: "Problem", beats: [
+    { cam: "ct", show: { ctSurf: 1, ctVox: 1 }, inset: "slice",
+      html: `<b class="ct">Before surgery: CT scan.</b> Small spherical markers (fiducials) are attached to the
+             organ and show up bright.` },
+    { cam: "all", show: { ctSurf: 1, ctVox: 1, meshOrgan: 1, meshSph: 1 },
+      html: `<b class="mesh">During surgery: 3D surface scan.</b> This gives a mesh of the organ surface, with
+             ${NMK} of the ${D.ct.markers.length} fiducials visible.` },
+    { cam: "all", show: { ctSurf: 1, ctVox: 1, meshOrgan: 1, meshSph: 1, goal: 1 },
+      html: `<b>Goal:</b> find the rigid transform T (a rotation and a translation) that maps the mesh into CT
+             coordinates.
+             <span class="eq">p<sub>ct</sub> = T [p<sub>mesh</sub>, 1]</span>` },
+  ]},
+  { title: "Find the fiducials", beats: [
+    { cam: "ct", show: { ctSurf: 0.2, ctVox: 1 }, inset: "threshold", wait: 2200,
+      seq: [{ show: { ctSurf: 0.2, ctVox: 1, morph: 1, ctBalls: 1 } }],
+      html: `<b class="ct">CT:</b> keep the voxels above ${D.ct.threshold} HU, group the connected ones, and take the
+             centre of each group.` },
+    { cam: "mesh", show: { ctSurf: 0.15, ctBalls: 1, meshOrgan: 0.25, meshSph: 1 },
+      html: `<b class="mesh">Mesh:</b> split it into connected pieces. The largest is the organ and the rest are
+             fiducials.` },
+    { cam: "marker", show: { meshOrgan: 0.15, meshSph: 1, fit: 1 },
+      html: `Fit a sphere to each fiducial to get its centre.` },
+  ]},
+  { title: "Match the fiducials", beats: [
+    { cam: "all", show: { ctSurf: 0.15, ctBalls: 1, meshOrgan: 0.15, meshBalls: 1 }, x: { tri: true },
+      html: `We need to know which mesh fiducial corresponds to which CT fiducial. A rigid transform preserves
+             distances, so matching fiducials must be the same distance apart in both scans.` },
+    { cam: "all", show: { ctSurf: 0.15, ctBalls: 1, meshOrgan: 0.15, meshBalls: 1 }, x: { tri: true, grid: "all" },
+      wait: 1800, seq: [{ x: { grid: "filter" } }],
+      html: `Take three mesh fiducials and compare their distances with every ordered set of three CT fiducials.
+             <b>${passIdx.length} of ${D.clique.triples.length}</b> agree to within ${D.clique.tol} mm.` },
+    { cam: "wide", show: { ctSurf: 0.3, ctBalls: 1, meshOrgan: 0.3, meshBalls: 1 }, x: { grid: "filter", rings: true },
+      seq: HYP.map((h, k) => ({ pose: "hyp" + k, x: { hyp: k }, hold: 1900 }))
+           .concat([{ pose: "hyp" + WIN, x: { hyp: WIN } }]),
+      html: `Align the mesh with each of the ${HYP.length} candidates and check the other two fiducials.
+             <b>Only one candidate matches all ${NMK}.</b>` },
+  ]},
+  { title: "Initial alignment", beats: [
+    { cam: "ct", show: { ctSurf: 0.2, ctBalls: 1, meshOrgan: 0.25, meshBalls: 1 }, pose: "centred", wait: 1800,
+      seq: [{ pose: "markers" }],
+      html: `With the fiducials paired, the least-squares rigid transform can be computed directly using a singular
+             value decomposition (SVD).` },
+  ]},
+  { title: "Surface refinement", beats: [
+    { cam: "ct", show: { meshResid: 1 }, pose: "markers", x: { iter: 0, dleg: true, hud: false },
+      html: `The initial alignment uses only ${NMK} points, so we refine it by fitting the whole organ surface to the
+             CT. The fiducials are left out of this step.` },
+    { cam: "ct", show: { meshResid: 1 }, pose: "markers", x: { iter: 0, dleg: true }, wait: 900,
+      seq: Array.from({ length: NIT }, (_, k) => ({ pose: "icp" + (k + 1), x: { iter: k + 1 }, hold: 1000, dur: 800 })),
+      html: `<b>Iterative closest point (ICP):</b> pair each mesh point with the nearest point on the CT surface,
+             solve for the transform that reduces the distances, and repeat until it converges.` },
+  ]},
+  { title: "Accuracy", beats: [
+    { cam: "ct", show: { ctSurf: 0.2, meshOrgan: 0.3, ctBalls: 1, meshBalls: 1 }, pose: "final", x: { resid: 10 },
+      html: `<b>Target registration error (TRE):</b> the distance between matching fiducials in the final
+             alignment. The surface refinement did not use the fiducials.
+             <span class="eq">${fmt(rms(TRE))} mm RMS, ${fmt(Math.max(...TRE))} mm maximum</span>
+             <span class="note">Error lines are drawn 10× longer.</span>` },
+    { cam: "all", show: { ctSurf: 0.9, ctBalls: 1, meshOrgan: 0.9, meshSph: 1 }, pose: "raw", wait: 1400,
+      seq: [{ pose: "final", dur: 2800 }],
+      html: `<b>Final transform</b>
+             <span class="eq">T = ${matrix(D.tre.T, 3)}</span>` },
+  ]},
+];
+
+// ---- Scene state: numbers are tweened between beats, flags (X) switch at once ----
+const LAYERS = ["ctSurf", "ctVox", "morph", "ctBalls", "meshOrgan", "meshResid", "meshSph", "meshBalls", "fit", "goal"];
+const XDEF = { hyp: -1, iter: -1, grid: "", tri: false, rings: false, resid: 0, dleg: false, hud: true };
+let S = {}, from = {}, to = {}, X = { ...XDEF }, t0 = -1e9, dur = 1100, timers = [];
+const ease = k => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+let cur = { s: 0, b: 0 }, yaw = -0.7, pitch = 0.3, auto = true;
+
+function setPose(t, name) {
+  let q = POSE[name].q;
+  if ((S.q0 ?? 1) * q[0] + (S.q1 ?? 0) * q[1] + (S.q2 ?? 0) * q[2] + (S.q3 ?? 0) * q[3] < 0) q = q.map(v => -v);  // turn the short way
+  [t.q0, t.q1, t.q2, t.q3] = q;
+  [t.pcx, t.pcy, t.pcz] = POSE[name].c;
+}
+
+function setLayers(t, show) { LAYERS.forEach(k => t[k] = show[k] || 0); }
+
+function applyItem(t, item) {  // one frame of a sequence: pose, visible layers and flags
+  if (item.pose) setPose(t, item.pose);
+  if (item.show) setLayers(t, item.show);
+  Object.assign(X, item.x);
+}
+
+function target(beat) {
+  const t = { zoom: 1 }, cam = CAMS[beat.cam];
+  setLayers(t, beat.show);
+  [t.cx, t.cy, t.cz] = cam.c;
+  t.r = cam.r;
+  t.shift = (beat.x && beat.x.grid) || beat.inset ? -0.13 : 0;  // make room for the overlay on the right
+  setPose(t, beat.pose || "raw");
+  return t;
+}
+
+function go(s, b, animate = true) {
+  timers.forEach(clearTimeout); timers = [];
+  const stepChanged = s !== cur.s || !document.querySelector(".beat");
+  cur = { s, b };
+  const beat = STEPS[s].beats[b];
+  from = { ...S }; to = target(beat); X = { ...XDEF, ...beat.x }; dur = 1100; t0 = performance.now();
+  if (animate) {
+    let at = beat.wait ?? 1300;
+    for (const item of beat.seq || []) { timers.push(setTimeout(() => play(item), at)); at += item.hold ?? 1500; }
+  } else {  // jump straight to the end of the beat
+    for (const item of beat.seq || []) applyItem(to, item);
+    S = { ...to }; from = { ...to }; t0 = -1e9;
+  }
+  document.body.classList.toggle("instant", !animate);
+  if (stepChanged) { renderStep(); void document.getElementById("beats").offsetWidth; }  // reflow so the fade-in runs
+  document.querySelectorAll(".beat").forEach((p, i) => p.className = "beat " + (i < b ? "past" : i === b ? "now" : "future"));
+  setInset(beat.inset);
+  overlays();
+  const total = STEPS.reduce((n, st) => n + st.beats.length, 0);
+  const done = STEPS.slice(0, s).reduce((n, st) => n + st.beats.length, 0) + b + 1;
+  document.querySelector("#bar div").style.width = `${100 * done / total}%`;
+  history.replaceState(null, "", `#${s + 1}.${b + 1}`);
+}
+
+function play(item) {  // tween to the next frame of a sequence from where the scene is now
+  from = { ...S }; to = { ...to };
+  applyItem(to, item);
+  dur = item.dur ?? 1100; t0 = performance.now();
+  overlays();
+}
+
+function renderStep() {
+  const st = STEPS[cur.s];
+  document.getElementById("title").textContent = st.title;
+  document.getElementById("beats").innerHTML = st.beats.map(b => `<p class="beat future">${b.html}</p>`).join("");
+  document.querySelectorAll("nav button").forEach((n, i) => n.classList.toggle("on", i === cur.s));
+}
+
+const INSETS = {
+  slice: ["ct_slice.png", "Axial CT slice"],
+  threshold: ["ct_threshold.png", `Voxels above ${D.ct.threshold} HU in blue`],
+};
+function setInset(key) {
+  const fig = document.getElementById("inset");
+  if (key) { fig.querySelector("img").src = INSETS[key][0]; fig.querySelector(".cap").textContent = INSETS[key][1]; }
+  fig.classList.toggle("show", !!key);
+}
+
+const cells = D.clique.triples.map((t, i) => {
+  const c = document.createElement("div");
+  c.className = "cell " + (D.clique.pass[i] ? "pass" : "fail");
+  c.style.setProperty("--i", i);
+  c.textContent = t.join("");
+  document.getElementById("grid").appendChild(c);
+  return c;
+});
+
+function spark(k) {  // ICP residual RMS per iteration, drawn up to iteration k
+  const r = D.icp.rms, lo = Math.min(...r), hi = Math.max(...r), w = 240, h = 60;
+  const xy = i => `${(6 + i / NIT * (w - 12)).toFixed(1)},${(6 + (hi - r[i]) / (hi - lo) * (h - 12)).toFixed(1)}`;
+  const all = r.map((_, i) => xy(i)).join(" "), done = r.slice(0, k + 1).map((_, i) => xy(i)).join(" ");
+  const [cx, cy] = xy(k).split(",");
+  return `<svg width="${w}" height="${h}"><polyline points="${all}" fill="none" stroke="#474747" stroke-width="2"/>
+    <polyline points="${done}" fill="none" stroke="#efefef" stroke-width="2"/>
+    <circle cx="${cx}" cy="${cy}" r="4" fill="#efefef"/></svg>`;
+}
+
+function overlays() {
+  const box = document.getElementById("gridbox");
+  box.className = "overlay" + (X.grid ? " show " + X.grid : "");
+  cells.forEach((c, i) => c.classList.toggle("cur", X.hyp >= 0 && i === passIdx[X.hyp]));
+  let hud = "";
+  if (X.hyp >= 0) {
+    const h = HYP[X.hyp];
+    hud = `Candidate ${X.hyp + 1} of ${HYP.length}: CT fiducials ${h.triple.join(", ")}<br>
+           <b>${h.landed} of ${NMK} fiducials match</b>`;
+  }
+  if (X.iter >= 0 && X.hud) hud = `ICP iteration ${X.iter} of ${NIT} · RMS distance ${fmt(D.icp.rms[X.iter])} mm` + spark(X.iter);
+  const el = document.getElementById("hud");
+  if (hud) el.innerHTML = hud;
+  el.classList.toggle("show", !!hud);
+  document.getElementById("dleg").classList.toggle("show", X.dleg);
+  document.getElementById("legend").style.display = X.dleg ? "none" : "";  // blue means something else there
+}
+
+function next() {
+  const { s, b } = cur;
+  if (b < STEPS[s].beats.length - 1) go(s, b + 1);
+  else if (s < STEPS.length - 1) go(s + 1, 0);
+}
+function prev() {
+  const { s, b } = cur;
+  if (b > 0) go(s, b - 1);
+  else if (s > 0) go(s - 1, STEPS[s - 1].beats.length - 1);
+}
+
+// ---- Drawing: orthographic 3D on a 2D canvas, z (superior) up ----
+const canvas = document.getElementById("view"), ctx = canvas.getContext("2d");
+let CW = 0, CH = 0, V = {}, R = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  CW = canvas.clientWidth; CH = canvas.clientHeight;
+  canvas.width = CW * dpr; canvas.height = CH * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function rotation(w, x, y, z) {  // unit quaternion -> row-major 3x3 matrix
+  const n = Math.hypot(w, x, y, z); w /= n; x /= n; y /= n; z /= n;
+  return [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+          2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+          2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+}
+
+function meshXf(x, y, z) {  // mesh coordinates -> where the current pose puts them
+  const m = D.mesh.centre;
+  x -= m[0]; y -= m[1]; z -= m[2];
+  return [R[0] * x + R[1] * y + R[2] * z + S.pcx, R[3] * x + R[4] * y + R[5] * z + S.pcy,
+          R[6] * x + R[7] * y + R[8] * z + S.pcz];
+}
+
+function proj(x, y, z) {  // world mm -> [screen x, screen y, depth (+ = farther)]
+  x -= S.cx; y -= S.cy; z -= S.cz;
+  const x1 = V.cy * x - V.sy * y, y1 = V.sy * x + V.cy * y;
+  const d = V.cp * y1 - V.sp * z, z2 = V.sp * y1 + V.cp * z;
+  return [CW * (0.5 + S.shift) + x1 * V.s, CH / 2 - z2 * V.s, d];
+}
+
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const diverging = t => t < 0 ? mix(MID, NEG, -t) : mix(MID, POS, t);
+
+function points(a, rgb, alpha, size, { mesh = false, goal = null, morph = 0, values = null } = {}) {
+  if (alpha < 0.01) return;
+  const bins = Array.from({ length: values ? 11 : 5 }, () => []);
+  for (let i = 0, j = 0; i < a.length; i += 3, j++) {
+    let x = a[i], y = a[i + 1], z = a[i + 2];
+    if (goal && morph > 0) { x += (goal[i] - x) * morph; y += (goal[i + 1] - y) * morph; z += (goal[i + 2] - z) * morph; }
+    if (mesh) [x, y, z] = meshXf(x, y, z);
+    const [u, v, d] = proj(x, y, z);
+    const k = values ? Math.round(Math.max(-1, Math.min(1, values[j] / VMAX)) * 5) + 5  // colour by value
+                     : Math.max(0, Math.min(4, Math.floor((d / S.r + 1) * 2.5)));      // or darker with depth
+    bins[k].push(u, v);
+  }
+  bins.forEach((bin, k) => {
+    const c = values ? diverging((k - 5) / 5) : rgb.map(v => v * (1 - 0.13 * k) | 0);
+    ctx.fillStyle = `rgba(${c},${alpha})`;
+    for (let j = 0; j < bin.length; j += 2) ctx.fillRect(bin[j] - size / 2, bin[j + 1] - size / 2, size, size);
+  });
+}
+
+function balls(list, rgb, alpha, radiusMm) {
+  if (alpha < 0.01) return;
+  const rad = Math.max(5, radiusMm * V.s);
+  ctx.globalAlpha = alpha;
+  for (const [u, v] of list.map(p => proj(...p)).sort((a, b) => b[2] - a[2])) {
+    ctx.beginPath(); ctx.arc(u, v, rad, 0, 2 * Math.PI);
+    ctx.fillStyle = `rgb(${rgb})`; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = "#efefef"; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+let pending = [];
+function label(text, u, v, alpha = 1) { pending.push({ text, u, v, alpha }); }
+
+function flushLabels() {  // text on dark pills, pushed down until no two overlap
+  ctx.font = "600 14px system-ui";
+  const placed = [];
+  for (const l of pending.sort((a, b) => a.v - b.v)) {
+    const w = ctx.measureText(l.text).width + 12, h = 22, x = l.u - 6;
+    let y = l.v - 16, moved = true;
+    while (moved) {
+      moved = false;
+      for (const p of placed) if (x < p.x + p.w && p.x < x + w && y < p.y + p.h && p.y < y + h) { y = p.y + p.h + 2; moved = true; }
+    }
+    placed.push({ x, y, w, h });
+    ctx.globalAlpha = l.alpha;
+    ctx.fillStyle = "rgba(25,25,25,0.85)"; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "#efefef"; ctx.fillText(l.text, x + 6, y + 16);
+  }
+  ctx.globalAlpha = 1;
+  pending = [];
+}
+
+function segment(a, b, dash = []) {
+  const [u0, v0] = proj(...a), [u1, v1] = proj(...b);
+  ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(u0, v0); ctx.lineTo(u1, v1); ctx.stroke(); ctx.setLineDash([]);
+  return [(u0 + u1) / 2, (v0 + v1) / 2, u1, v1];
+}
+
+function sphereFits(alpha, mk) {  // a sphere projects to a circle
+  if (alpha < 0.01) return;
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "#efefef"; ctx.fillStyle = "#efefef"; ctx.lineWidth = 1.5;
+  mk.forEach((p, i) => {
+    const [u, v] = proj(...p), rad = D.mesh.radii[i] * V.s;
+    ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.arc(u, v, rad, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(u, v, 3, 0, 2 * Math.PI); ctx.fill();
+    if (rad > 60) { ctx.font = "14px system-ui"; ctx.fillText(`centre, r = ${fmt(D.mesh.radii[i])} mm`, u + rad + 10, v + 5); }
+  });
+  ctx.globalAlpha = 1;
+}
+
+function matchRings(mk) {  // ring every mesh marker that sits within the tolerance of a CT marker
+  ctx.strokeStyle = "#efefef"; ctx.lineWidth = 2.5;
+  for (const p of mk) {
+    const gap = Math.min(...D.ct.markers.map(c => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])));
+    if (gap > D.clique.tol) continue;
+    const [u, v] = proj(...p);
+    ctx.beginPath(); ctx.arc(u, v, Math.max(5, 2 * V.s) + 7, 0, 2 * Math.PI); ctx.stroke();
+  }
+}
+
+function triangle(mk) {
+  ctx.strokeStyle = "#efefef"; ctx.lineWidth = 1.5;
+  [[0, 1], [0, 2], [1, 2]].forEach(([i, j], k) => {
+    const [u, v] = segment(mk[i], mk[j], [5, 4]);
+    label(`${D.clique.base[k]} mm`, u + 6, v - 6);
+  });
+}
+
+function residuals(mk, scale, values) {  // marker gap, drawn `scale` times longer from the CT marker
+  ctx.strokeStyle = "#efefef"; ctx.fillStyle = "#efefef"; ctx.lineWidth = 2;
+  mk.forEach((p, i) => {
+    const q = partner[i], e = p.map((v, k) => v - q[k]);
+    const [, , u, v] = segment(q, q.map((c, k) => c + scale * e[k]));
+    ctx.beginPath(); ctx.arc(u, v, 3, 0, 2 * Math.PI); ctx.fill();
+    label(`${fmt(values[i])} mm`, u + 8, v - 8);  // the pipeline's value, not one recomputed from rounded data
+  });
+}
+
+function goalArrow(alpha) {
+  if (alpha < 0.01) return;
+  const [u0, v0] = proj(...centroid(meshOrgan)), [u1, v1] = proj(...centroid(ctSurf));
+  const ang = Math.atan2(v1 - v0, u1 - u0);
+  ctx.globalAlpha = alpha; ctx.strokeStyle = ctx.fillStyle = "#efefef"; ctx.lineWidth = 2;
+  ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.moveTo(u0, v0); ctx.lineTo(u1, v1); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(u1, v1);
+  ctx.lineTo(u1 - 14 * Math.cos(ang - 0.4), v1 - 14 * Math.sin(ang - 0.4));
+  ctx.lineTo(u1 - 14 * Math.cos(ang + 0.4), v1 - 14 * Math.sin(ang + 0.4)); ctx.fill();
+  label("T", (u0 + u1) / 2 + 12, (v0 + v1) / 2 - 14, alpha);
+  ctx.globalAlpha = 1;
+}
+
+function draw() {
+  const k = ease(Math.min(1, Math.max(0, (performance.now() - t0) / dur)));
+  for (const key in to) S[key] = from[key] + (to[key] - from[key]) * k;
+  if (auto) yaw += 0.0015;
+  V = { cy: Math.cos(yaw), sy: Math.sin(yaw), cp: Math.cos(pitch), sp: Math.sin(pitch),
+        s: S.zoom * Math.min(CW, CH) / 2 / S.r };
+  R = rotation(S.q0, S.q1, S.q2, S.q3);
+  ctx.clearRect(0, 0, CW, CH);
+  const px = Math.max(2, Math.min(4, 0.012 * V.s * S.r));
+  points(ctSurf, CT_RGB, 0.85 * S.ctSurf, px);
+  points(meshOrgan, MESH_RGB, 0.9 * S.meshOrgan, px, { mesh: true });
+  points(meshOrgan, null, S.meshResid, px + 0.5, { mesh: true, values: RESID[Math.max(0, X.iter)] });
+  points(meshSph, MESH_RGB, S.meshSph, px + 1, { mesh: true });
+  points(ctVox, CT_RGB.map(c => Math.min(255, c + 70)), S.ctVox * (1 - 0.7 * S.morph), px + 1,
+         { goal: voxTarget, morph: S.morph });
+  const mk = D.mesh.markers.map(p => meshXf(...p));
+  balls(D.ct.markers, CT_RGB, S.ctBalls, 2);
+  balls(mk, MESH_RGB, S.meshBalls, 2);
+  if (X.rings) matchRings(mk);
+  sphereFits(S.fit, mk);
+  if (X.tri) triangle(mk);
+  if (X.resid) residuals(mk, X.resid, TRE);
+  goalArrow(S.goal);
+  flushLabels();
+  requestAnimationFrame(draw);
+}
+
+// ---- Controls ----
+document.getElementById("nav").innerHTML = STEPS.map((st, i) => `<button>${st.title}</button>`).join("");
+document.querySelectorAll("nav button").forEach((n, i) => n.onclick = () => go(i, 0));
+addEventListener("keydown", e => {
+  if (["ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); next(); }
+  else if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); prev(); }
+  else if (e.key === "a" || e.key === "A") auto = !auto;
+  else if (e.key === "r" || e.key === "R") { yaw = -0.7; pitch = 0.3; from = { ...S }; to = { ...to, zoom: 1 }; t0 = performance.now(); }
+});
+let drag = null;
+canvas.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; auto = false; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  yaw += (e.clientX - drag[0]) * 0.008;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch + (e.clientY - drag[1]) * 0.008));
+  drag = [e.clientX, e.clientY];
+});
+canvas.addEventListener("pointerup", () => drag = null);
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const f = Math.exp(-e.deltaY * 0.001);
+  S.zoom *= f; from.zoom *= f; to.zoom *= f;
+}, { passive: false });
+addEventListener("resize", resize);
+
+// ---- Start (a #step.beat link opens that beat directly) ----
+resize();
+const [hs, hb] = (location.hash.slice(1) || "1.1").split(".").map(n => parseInt(n, 10) - 1);
+const s0 = Math.min(Math.max(hs || 0, 0), STEPS.length - 1);
+go(s0, Math.min(Math.max(hb || 0, 0), STEPS[s0].beats.length - 1), false);
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+    "ct_path": "data/fixed_ct.nrrd",
+    "mesh_path": "data/moving.ply",
+    "output_dir": "output",
+    "report_figures_dir": "report/figures",
+    "presentation_dir": "presentation",
+    "fiducial_threshold_hu": 300,
+    "match_tolerance_mm": 3.0,
+    "surface_level_hu": -500,
+    "surface_keep_out_mm": 4.5,
+    "icp_max_iterations": 100,
+    "icp_step_tolerance": 0.001,
+    "misfit_smoothing_mm": 8.0,
+    "misfit_range_mm": 0.4
+}

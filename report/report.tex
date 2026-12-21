@@ -1,0 +1,158 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[hmargin=0.6in, vmargin=0.4in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{matrix, fit, calc, backgrounds, decorations.pathreplacing}
+\usepackage{microtype}
+\usepackage[font=small,labelfont={bf,sf},labelsep=period]{caption}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{ink2}{HTML}{666666}
+\definecolor{panel}{HTML}{F4F6F8}
+\definecolor{rule}{HTML}{257DE0}
+\definecolor{rotcol}{HTML}{1757AC}    % rotation R: text
+\definecolor{rotfill}{HTML}{D6E6FA}   % rotation R: matrix block
+\definecolor{shiftcol}{HTML}{B4501C}  % shift t: text
+\definecolor{shiftfill}{HTML}{FCE1D2} % shift t: matrix block
+
+\titleformat{\section}{\large\bfseries\sffamily}{\thesection}{0.6em}{}
+\titlespacing*{\section}{0pt}{5pt}{-3pt}
+\setlength{\parskip}{0.5pt}
+\setlength{\parindent}{0pt}
+\captionsetup{skip=3pt}
+
+\pagestyle{empty}
+
+\newcommand{\step}[1]{\textbf{\sffamily #1}}
+\newcommand{\head}[1]{\vspace{2.5pt}\step{\color{rule}\strut#1}\par}
+% a sentence on the left with its own equation box on the right
+\newcommand{\pair}[2]{%
+  \noindent\begin{minipage}[c]{0.56\linewidth}\raggedright\strut #1\strut\end{minipage}\hfill
+  \begin{minipage}[c]{0.43\linewidth}#2\end{minipage}\par}
+% numbered equation box: \eq{label}{equation}{short note on its symbols}; \er{label} refers to it in the text
+\newcommand{\eqnum}[1]{{\footnotesize\sffamily\bfseries\color{rule}(#1)}}
+\newcommand{\er}[1]{\eqnum{\ref{eq:#1}}}
+\newcommand{\eq}[3]{\begin{tcolorbox}[colback=panel, colframe=panel, boxrule=0pt, sharp corners, left=6pt, right=5pt,
+  top=3pt, bottom=3pt, boxsep=0pt, before skip=1.5pt, after skip=1.5pt]\refstepcounter{equation}\label{eq:#1}%
+  \small$\displaystyle #2$\hfill{\footnotesize\color{ink2}#3}\makebox[2.1em][r]{\eqnum{\theequation}}\end{tcolorbox}}
+\newcommand{\Rot}{{\color{rotcol}R}}
+\newcommand{\Sh}{{\color{shiftcol}t}}
+
+\begin{document}
+
+{\sffamily
+{\Large\bfseries Rigid registration of an intra-operative surface scan to pre-operative CT}\par\vspace{2pt}
+{\color{ink2} Nicolas Carpenter \quad$\cdot$\quad December 2026}\par}
+\vspace{3pt}
+
+\begin{tcolorbox}[colback=panel, colframe=rule, sharp corners, boxrule=0pt, leftrule=2.5pt,
+                  left=8pt, right=8pt, top=4pt, bottom=4pt]
+\begin{minipage}[c]{0.61\linewidth}
+\raggedright
+\step{Result.} $p_\text{ct} = T\,[p_\text{mesh}, 1]$ maps the mesh into CT coordinates (mm, LPS).\\[3pt]
+\step{Accuracy.} 1.12\,mm root-mean-square (RMS) error at the five fiducials, 1.65\,mm maximum.\\[3pt]
+\step{Surface fit.} 0.30\,mm RMS distance from the mesh to the CT surface.
+\end{minipage}\hfill
+\begin{minipage}[c]{0.37\linewidth}
+\centering\footnotesize
+$T =$\,%
+\begin{tikzpicture}[baseline={([yshift=-0.6ex]m.center)}]
+  \matrix (m) [matrix of math nodes, left delimiter={[}, right delimiter={]}, column sep=5pt, row sep=0pt,
+               nodes={anchor=base east, inner sep=1.5pt}] {
+    -0.7153 & -0.4202 &  0.5584 & 27.03 \\
+    -0.5206 &  0.8535 & -0.0247 & 31.62 \\
+    -0.4662 & -0.3083 & -0.8292 & 41.34 \\
+          0 &       0 &       0 &     1 \\
+  };
+  \begin{scope}[on background layer]  % shade the rotation block and the translation column
+    \node (R) [fill=rotfill, rounded corners=2pt, inner sep=1pt, fit=(m-1-1)(m-3-3)] {};
+    \node (t) [fill=shiftfill, rounded corners=2pt, inner sep=1pt, fit=(m-1-4)(m-3-4)] {};
+  \end{scope}
+  \draw[rotcol, decorate, decoration={brace, mirror, amplitude=3pt}]
+    ($(R.west |- m-4-1.south) + (0, -2pt)$) -- ($(R.east |- m-4-1.south) + (0, -2pt)$)
+    node[midway, below=2pt, font=\footnotesize] {rotation $R$};
+  \draw[shiftcol, decorate, decoration={brace, mirror, amplitude=3pt}]
+    ($(t.west |- m-4-4.south) + (0, -2pt)$) -- ($(t.east |- m-4-4.south) + (0, -2pt)$)
+    node[midway, below=2pt, font=\footnotesize] {translation $t$};
+\end{tikzpicture}
+\end{minipage}
+\end{tcolorbox}
+
+\section*{How it works}
+
+\head{Find the fiducials}
+\pair{\step{CT:} keep the voxels above 300\,HU and group the connected ones. Each of the 6 groups is a fiducial, centred
+at its intensity-weighted centroid $q$~\er{centroid}.}{%
+\eq{centroid}{q = \textstyle\sum_v h_v x_v \,/ \sum_v h_v}{voxel positions $x_v$, HU values $h_v$}}
+\pair{\step{Mesh:} split it into connected pieces. The largest is the organ and the other 5 are fiducials. A
+least-squares sphere fit~\er{sphere} gives each centre $p$.}{%
+\eq{sphere}{\min_{p,\,k}\ \textstyle\sum_y \big( \|y\|^2 - 2p^\top y - k \big)^2}{vertices $y$}}
+
+\head{Match the fiducials (constrained clique search)}
+\pair{A rigid transform preserves distances, so they must agree in both scans~\er{dist}.}{%
+\eq{dist}{\big|\, \|p_i - p_j\| - \|q_a - q_b\| \,\big| \le 3\,\text{mm}}{mesh $i, j$, CT $a, b$}}
+\pair{We compare three mesh fiducials with every ordered set of three CT fiducials, and 6 of 120 agree (3-cliques). We
+then align the mesh with each in turn until all 5 fiducials match to within 3\,mm.}{}
+
+\head{Initial alignment (SVD)}
+\pair{We minimise the squared distances between the paired fiducials~\er{fit}.}{%
+\eq{fit}{\min_{T}\ \textstyle\sum_i \| T\,[p_i, 1] - q_i \|^2}{CT partner $q_i$ of $p_i$}}
+\pair{The singular value decomposition (SVD) of $H$~\er{svd} gives the solution directly~[1]. The determinant term in~\er{rt} rules
+out a reflection.}{%
+\eq{svd}{H = \textstyle\sum_i (p_i - \bar p)(q_i - \bar q)^\top = U \Sigma V^\top}{centroids $\bar p, \bar q$}
+\eq{rt}{\Rot = V\,\mathrm{diag}\big(1, 1, \det(VU^\top)\big)\,U^\top, \quad \Sh = \bar q - \Rot\,\bar p}{}}
+
+\head{Surface refinement (point-to-plane ICP)}
+\pair{The initial alignment uses only 5 points, so we refine it on the organ surface. Marching cubes extracts the CT
+surface at $-500$\,HU, about halfway between air and organ~[2]. We cut out the fiducials (4.5\,mm radius).}{}
+\pair{Iterative closest point (ICP)~[3] pairs each mesh point $m_j$ with the nearest CT surface point $s_j$, at distance $d_j$~\er{plane}.}{%
+\eq{plane}{d_j = n_j^\top (m_j - s_j)}{surface normal $n_j$}}
+\pair{It then solves a linear least-squares problem~\er{icp} for the small rotation $\omega$ and translation $\tau$ that reduce
+the distances, and repeats until it converges.}{%
+\eq{icp}{\min_{\omega,\,\tau}\ \textstyle\sum_j \big( d_j + \omega^\top ((m_j - \bar m) \times n_j) + n_j^\top \tau \big)^2}%
+{centroid $\bar m$}}
+
+\vspace{4pt}
+\noindent\begin{minipage}{\linewidth}
+  \centering\includegraphics[width=0.88\linewidth, trim=0 1pt 0 5pt, clip]{figures/overview.pdf}
+  \captionof{figure}{(a) The two scans before registration. (b, c) Distance $d_j$ to the CT surface, averaged over
+  8\,mm. (d) Target registration error (TRE).}
+  \label{fig:overview}
+\end{minipage}
+
+\section*{How accurate is it?}
+
+\head{Metric}
+\pair{We use the target registration error (TRE)~[4]: the distance between matching fiducials after the final
+alignment~\er{tre},~\er{rms}. Their positions are known in both scans, and the surface refinement did not use them.}{%
+\eq{tre}{\text{TRE}_i = \| T\,[p_i, 1] - q_i \|}{error at fiducial $i$}
+\eq{rms}{\text{TRE}_\text{RMS} = \sqrt{\tfrac{1}{5}\textstyle\sum_i \text{TRE}_i^{\,2}}}{}}
+\pair{The RMS of $d_j$ measures how closely the surfaces overlap. It cannot detect the mesh sliding along the surface, so
+we use it only to check the fit.}{}
+
+\noindent\begin{minipage}[t]{0.48\linewidth}\raggedright
+\head{Results}
+TRE: \textbf{1.12\,mm RMS, 1.65\,mm maximum} (Fig.~\ref{fig:overview}d).\\
+Surface distance: 0.30\,mm RMS, down from 0.36\,mm after the initial alignment (Fig.~\ref{fig:overview}b, c).
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}\raggedright
+\head{Limitations}
+The CT surface depends on the HU level chosen for it, so a different level changes the result. A rigid transform cannot
+account for a change in the organ's shape between the scans.
+\end{minipage}
+
+\vfill
+{\color{ink2}\rule{0.25\linewidth}{0.4pt}}\par
+{\footnotesize\color{ink2}
+[1] Umeyama, \emph{IEEE TPAMI} 13(4), 1991. \quad
+[2] Hangartner, \emph{J.\ Musculoskelet.\ Neuronal Interact.} 7(1), 2007.\par
+[3] Chen \& Medioni, \emph{Image Vis.\ Comput.} 10(3), 1992. \quad
+[4] Fitzpatrick, West \& Maurer, \emph{IEEE TMI} 17(5), 1998.\par}
+
+\end{document}
